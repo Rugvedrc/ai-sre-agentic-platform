@@ -42,5 +42,11 @@ ENV/
 .coverage
 htmlcov/
 
+# Database & Local Persistence State
+data/
+*.db
+*.sqlite
+*.sqlite3
+
 # Logs
 *.log
