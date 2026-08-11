@@ -10,30 +10,40 @@ This platform continuously monitors production microservices 24/7. When an abnor
 
 ```text
 Synthetic Production Telemetry Stream
-                 │ (Anomaly Detected)
+                 │ (Anomaly Trigger)
                  ▼
           MonitoringAgent
-                 │ (A2A Incident Event)
+                 │ (A2A Task Assignment)
                  ▼
-           DiagnosisAgent ──► Executes KQL Log Queries
-                 │ (A2A Diagnosis Report)
-                 ▼
-          RemediationAgent ──► Tests Patch in Sandbox Container
-                 │ (Validation Passed)
-                 ▼
+    ┌─────────────────────────────────────────┐
+    │  Lead Orchestrator (Manager Agent)      │
+    │  - Outer Loop: Task Ledger & Master Plan│
+    │  - Inner Loop: Progress Ledger & Stalls │
+    └────────────────────┬────────────────────┘
+                         │
+        ┌────────────────┼────────────────┐
+        ▼                ▼                ▼
+ DiagnosisAgent   RemediationAgent  VerificationAgent
+(Log Analytics KQL) (Sandbox Patch)  (SLA Audit)
+                         │
+                         ▼
         Human Approval Gate ──► Discord Alert + Control Plane API
-                 │ (Approved & Signed Token)
-                 ▼
-         VerificationAgent ──► Applies Fix & Audits Baseline SLA Recovery
+                         │ (Approved Token)
+                         ▼
+        Production Remediation ──► Verified Recovery
 ```
 
 ---
 
 ## 🛠️ Key Features
 
+- **Magentic Lead Orchestrator Architecture**: Inspired by Microsoft Magentic-One specifications, featuring a **Lead Orchestrator Manager Agent** (`MagenticManagerAgent`) managing subordinate agents.
+- **Dual-Loop Control Mechanism**:
+  - **Outer Loop (Task Ledger)**: Maintains high-level facts, hypotheses, master plan, and dynamic re-planning on subtask stalls.
+  - **Inner Loop (Progress Ledger)**: Tracks subordinate subtask execution, performs stall detection (`stall_count`), and records agent reflections.
 - **Real-Time Telemetry Streaming**: Streaming metrics ingested via **Azure Event Hubs**.
-- **Microsoft Foundry Persistent Agents**: 4 distinct persistent agents (`MonitoringAgent`, `DiagnosisAgent`, `RemediationAgent`, `VerificationAgent`) registered directly in **Microsoft Foundry**.
-- **Agent-to-Agent (A2A) Messaging**: Event-driven inter-agent message protocol routed via **Azure Service Bus**.
+- **Microsoft Foundry Persistent Agents**: 5 persistent agents (`LeadOrchestrator`, `MonitoringAgent`, `DiagnosisAgent`, `RemediationAgent`, `VerificationAgent`) registered directly in **Microsoft Foundry**.
+- **Enterprise Agent-to-Agent (A2A) Protocol**: Structured inter-agent message envelopes (`TASK_ASSIGNMENT`, `TASK_RESULT`, `PLAN_UPDATE`, `RESOLUTION_NOTIFICATION`) routed over **Azure Service Bus**.
 - **Log Analytics & KQL Queries**: Automated log investigation executed using `LogsQueryClient`.
 - **Isolated Sandbox Execution**: Remediation patches are validated in an isolated sandbox environment before human review.
 - **Human-in-the-Loop Security Gate**: Production changes strictly require a signed, single-use approval token.

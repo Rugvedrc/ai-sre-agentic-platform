@@ -1,0 +1,346 @@
+import logging
+import uuid
+from datetime import datetime
+from typing import Dict, Any, Tuple, Optional
+from agents.base import BaseAgent
+from agents.diagnosis import DiagnosisAgent
+from agents.remediation import RemediationAgent
+from agents.verification import VerificationAgent
+from models.incident import IncidentEvent, SeverityLevel
+from models.diagnosis import DiagnosisReport
+from models.approval import ApprovalDecisionPayload
+from models.a2a import TaskLedger, ProgressLedger, ProgressLedgerEntry, LedgerStatus, A2AMessageType
+from orchestration.a2a_dispatcher import a2a_dispatcher
+from tools.production import apply_approved_production_remediation
+from config.settings import settings
+
+logger = logging.getLogger("ai_sre.agents.manager")
+
+MANAGER_SYSTEM_PROMPT = """
+You are the Lead Orchestrator (MagenticManagerAgent) for an enterprise Azure AI-SRE system (inspired by Microsoft AutoGen Magentic-One specifications).
+Your objective:
+1. Act as the central project manager governing incident response operations.
+2. Maintain the Outer Loop (Task Ledger: facts, active hypotheses, master plan steps, status) and Inner Loop (Progress Ledger: subtask progress, reflection notes, stall counts).
+3. Decompose complex incidents into subtasks and delegate to specialized subordinate agents (MonitoringAgent, DiagnosisAgent, RemediationAgent, VerificationAgent).
+4. Detect execution stalls (stall_count >= max_stalls) and trigger Outer Loop re-planning to revise hypotheses and inject fallback plan steps.
+5. Ensure zero unvalidated production changes: enforce Sandbox testing and Human Control Plane approval.
+6. You MUST return your output as a valid JSON object matching the requested schema.
+"""
+
+class MagenticManagerAgent(BaseAgent):
+    """
+    Lead Orchestrator (MagenticManagerAgent) implementing Dual-Loop Control (Task Ledger & Progress Ledger).
+    """
+    def __init__(self):
+        super().__init__(
+            name="MagenticManagerAgent",
+            system_instructions=MANAGER_SYSTEM_PROMPT
+        )
+        self.diagnosis_agent = DiagnosisAgent()
+        self.remediation_agent = RemediationAgent()
+        self.verification_agent = VerificationAgent()
+
+    async def initialize_all_agents(self):
+        """
+        Registers all persistent SRE Agents (Manager + Subordinates) in Microsoft Foundry.
+        """
+        await self.initialize()
+        await self.diagnosis_agent.initialize()
+        await self.remediation_agent.initialize()
+        await self.verification_agent.initialize()
+
+    def create_initial_ledgers(self, incident: IncidentEvent) -> Tuple[TaskLedger, ProgressLedger]:
+        """
+        Creates initial dual ledgers with PLANNING status and 5 plan steps.
+        """
+        task_ledger = TaskLedger(
+            incident_id=incident.incident_id,
+            status=LedgerStatus.PLANNING,
+            facts=[
+                f"Incident '{incident.incident_id}' detected for service '{incident.service_name}'",
+                f"Initial Severity: {incident.severity.value}",
+                f"Symptoms: {', '.join(incident.symptoms)}"
+            ],
+            hypotheses=[
+                f"Hypothesis 1: Microservice regression or active fault [{incident.initial_metrics.get('active_fault', 'unknown')}]",
+                "Hypothesis 2: Resource constraint or downstream dependency degradation"
+            ],
+            plan_steps=[
+                "Step 1: Evaluate candidate anomaly baseline context",
+                "Step 2: KQL Log Analytics & Exception Root Cause Diagnosis",
+                "Step 3: Candidate Patch Sandbox Application & Validation Suite",
+                "Step 4: Submit Human Approval Request & Issue Signed Token",
+                "Step 5: Execute Approved Production Patch & Verify SLA Recovery"
+            ]
+        )
+        progress_ledger = ProgressLedger(incident_id=incident.incident_id, stall_count=0, max_stalls=3, entries=[])
+        return task_ledger, progress_ledger
+
+    def detect_and_handle_stall(self, task_ledger: TaskLedger, progress_ledger: ProgressLedger, entry: ProgressLedgerEntry) -> bool:
+        """
+        Inner Loop stall detection & Outer Loop re-planning trigger.
+        Returns True if a stall threshold was hit and Outer Loop re-planning occurred.
+        """
+        progress_ledger.entries.append(entry)
+        status_val = entry.status.value if hasattr(entry.status, "value") else str(entry.status)
+        if status_val in ["FAILED", "STALLED"]:
+            progress_ledger.stall_count += 1
+            logger.warning(f"MAGENTIC STALL DETECTOR: Subtask failure recorded. Stall count: {progress_ledger.stall_count}/{progress_ledger.max_stalls}")
+
+        if progress_ledger.stall_count >= progress_ledger.max_stalls:
+            logger.warning("MAGENTIC STALL DETECTOR: Max stalls reached. Executing Outer Loop Re-planning!")
+            task_ledger.replanned_count += 1
+            task_ledger.plan_steps.insert(0, "Fallback Step 1: Force baseline configuration in Sandbox")
+            task_ledger.facts.append("Outer Loop injected Fallback Step 1 after 3 consecutive subtask stalls.")
+            progress_ledger.stall_count = 0
+            return True
+        return False
+
+    def initialize_ledgers(self, incident: IncidentEvent) -> Tuple[TaskLedger, ProgressLedger]:
+        return self.create_initial_ledgers(incident)
+
+    async def evaluate_next_step(
+        self,
+        task_ledger: TaskLedger,
+        progress_ledger: ProgressLedger,
+        latest_result: Optional[Dict[str, Any]] = None
+    ) -> Tuple[TaskLedger, ProgressLedger, Dict[str, Any]]:
+        """
+        Executes dual-loop reasoning turn:
+        - Inner Loop: Self-reflects on latest subtask result and updates progress entries.
+        - Outer Loop: Performs re-planning if stall threshold is reached or new facts invalidate hypotheses.
+        """
+        correlation_id = task_ledger.incident_id
+        logger.info(f"MAGENTIC MANAGER: Evaluating dual-loop turn for Incident '{task_ledger.incident_id}' (Stalls={progress_ledger.stall_count}/{progress_ledger.max_stalls})...")
+
+        # 1. Check for Stall Recovery (Outer Loop Re-planning Trigger)
+        if progress_ledger.stall_count >= progress_ledger.max_stalls:
+            logger.warning(f"MAGENTIC MANAGER: Stall threshold reached ({progress_ledger.stall_count} stalls). Triggering Outer Loop Re-planning!")
+            task_ledger.hypotheses.append("Hypothesis 3 (Fallback): General configuration rollback to known-good baseline v1.0.0 due to subtask stall.")
+            task_ledger.plan_steps.append("Fallback Step: Force restore known-good baseline configuration in Sandbox.")
+            task_ledger.facts.append(f"Subtask execution stalled at {datetime.utcnow().isoformat()}. Outer Loop injected fallback recovery step.")
+            progress_ledger.stall_count = 0
+
+        # 2. Process latest subtask result
+        if latest_result:
+            result_status = latest_result.get("status", "SUCCESS")
+            agent_name = latest_result.get("agent_name", "SubordinateAgent")
+            step_name = latest_result.get("step_name", "Subtask Execution")
+            summary = latest_result.get("summary", "Subtask completed")
+
+            entry = ProgressLedgerEntry(
+                entry_id=f"prog-{uuid.uuid4().hex[:6]}",
+                timestamp=datetime.utcnow(),
+                step_name=step_name,
+                assigned_agent=agent_name,
+                action="Execute Subtask",
+                status=result_status,
+                result_summary=summary,
+                reflection_notes=f"Manager evaluated output from {agent_name}: Status={result_status}"
+            )
+            progress_ledger.entries.append(entry)
+
+            if result_status == "SUCCESS":
+                task_ledger.facts.append(f"Confirmed fact from {agent_name}: {summary}")
+            elif result_status in ["FAILED", "STALLED"]:
+                progress_ledger.stall_count += 1
+                logger.warning(f"MAGENTIC MANAGER: Incrementing stall count ({progress_ledger.stall_count}/{progress_ledger.max_stalls}) due to {result_status} from {agent_name}")
+
+        # 3. Model Reasoning for Next Delegation
+        ctx = {
+            "task_ledger": task_ledger.model_dump(mode="json"),
+            "progress_ledger": progress_ledger.model_dump(mode="json"),
+            "latest_result": latest_result or {}
+        }
+
+        prompt = (
+            f"Evaluate Task Ledger and Progress Ledger for Incident {task_ledger.incident_id}.\n"
+            f"Current Status: {task_ledger.status.value}. Facts: {len(task_ledger.facts)}. "
+            f"Select next target subordinate agent (DiagnosisAgent, RemediationAgent, VerificationAgent)."
+        )
+
+        reasoning = await self.execute_reasoning(
+            prompt=prompt,
+            correlation_id=correlation_id,
+            context_data=ctx
+        )
+
+        target_agent = str(reasoning.get("target_agent") or reasoning.get("next_agent") or "DiagnosisAgent")
+        action_type = str(reasoning.get("action_type") or "TASK_ASSIGNMENT")
+
+        decision = {
+            "target_agent": target_agent,
+            "action_type": action_type,
+            "instructions": reasoning.get("instructions", "Execute next plan step"),
+            "task_ledger": task_ledger.model_dump(mode="json"),
+            "progress_ledger": progress_ledger.model_dump(mode="json")
+        }
+
+        return task_ledger, progress_ledger, decision
+
+    async def orchestrate_incident(self, incident: IncidentEvent) -> Dict[str, Any]:
+        """
+        Executes Magentic Dual-Loop A2A orchestration workflow.
+        """
+        logger.info(f"MAGENTIC MANAGER: Starting orchestration loop for Incident '{incident.incident_id}'")
+        task_ledger, progress_ledger = self.initialize_ledgers(incident)
+
+        # Step 1: Assign KQL Diagnosis task to DiagnosisAgent via A2A
+        await a2a_dispatcher.dispatch_task_assignment(
+            sender="MagenticManagerAgent",
+            receiver="DiagnosisAgent",
+            correlation_id=incident.correlation_id,
+            payload_type="IncidentEvent",
+            payload=incident.model_dump(mode="json"),
+            task_ledger=task_ledger,
+            progress_ledger=progress_ledger,
+            target_queue=settings.INCIDENT_QUEUE
+        )
+
+        diagnosis: DiagnosisReport = await self.diagnosis_agent.diagnose_incident(incident)
+
+        # Dispatch Task Result from DiagnosisAgent to Manager
+        diag_summary = f"Root cause: {diagnosis.probable_root_cause}"
+        await a2a_dispatcher.dispatch_task_result(
+            sender="DiagnosisAgent",
+            receiver="MagenticManagerAgent",
+            correlation_id=incident.correlation_id,
+            payload_type="DiagnosisReport",
+            payload=diagnosis.model_dump(mode="json"),
+            task_ledger=task_ledger,
+            progress_ledger=progress_ledger,
+            target_queue=settings.INCIDENT_QUEUE
+        )
+
+        # Inner/Outer Loop evaluation turn
+        task_ledger.status = LedgerStatus.SANDBOX_TESTING
+        task_ledger, progress_ledger, next_dec = await self.evaluate_next_step(
+            task_ledger,
+            progress_ledger,
+            latest_result={"agent_name": "DiagnosisAgent", "step_name": "Step 1 KQL Diagnosis", "status": "SUCCESS", "summary": diag_summary}
+        )
+
+        # Step 2: Assign Sandbox Remediation task to RemediationAgent via A2A
+        await a2a_dispatcher.dispatch_task_assignment(
+            sender="MagenticManagerAgent",
+            receiver="RemediationAgent",
+            correlation_id=incident.correlation_id,
+            payload_type="DiagnosisReport",
+            payload=diagnosis.model_dump(mode="json"),
+            task_ledger=task_ledger,
+            progress_ledger=progress_ledger,
+            target_queue=settings.INCIDENT_QUEUE
+        )
+
+        rem_result = await self.remediation_agent.process_remediation_pipeline(
+            diagnosis=diagnosis,
+            severity=incident.severity
+        )
+
+        task_ledger.status = LedgerStatus.AWAITING_APPROVAL
+        await a2a_dispatcher.broadcast_plan_update(
+            sender="MagenticManagerAgent",
+            receiver="ControlPlane",
+            correlation_id=incident.correlation_id,
+            payload_type="TaskLedgerUpdate",
+            payload={"status": "AWAITING_APPROVAL", "approval_id": rem_result.get("approval_id")},
+            task_ledger=task_ledger,
+            progress_ledger=progress_ledger,
+            target_queue=settings.APPROVAL_QUEUE
+        )
+
+        return {
+            "incident_id": incident.incident_id,
+            "diagnosis": diagnosis.model_dump(mode="json"),
+            "remediation_result": rem_result,
+            "task_ledger": task_ledger.model_dump(mode="json"),
+            "progress_ledger": progress_ledger.model_dump(mode="json")
+        }
+
+    async def orchestrate_human_decision(
+        self,
+        decision: ApprovalDecisionPayload,
+        remediation_type: str,
+        parameters: Dict[str, Any],
+        root_cause: str
+    ) -> Dict[str, Any]:
+        """
+        Orchestrates Production Remediation and Verification Agent audit after Human Approval.
+        """
+        incident_id = decision.incident_id
+        if not decision.approved:
+            logger.warning(f"MAGENTIC MANAGER: Incident '{incident_id}' REJECTED by human operator ({decision.approver}).")
+            return {
+                "status": "rejected",
+                "incident_id": incident_id,
+                "summary": "Human operator rejected proposed remediation. Production remains unmodified."
+            }
+
+        logger.info(f"MAGENTIC MANAGER: Incident '{incident_id}' APPROVED by human operator ({decision.approver}). Applying Production Remediation...")
+
+        # Step 1: Apply Approved Production Remediation
+        prod_apply_res = await apply_approved_production_remediation(
+            approval_token=decision.approval_token,
+            incident_id=incident_id,
+            remediation_type=remediation_type,
+            parameters=parameters
+        )
+
+        # Step 2: Verification Agent Audit
+        resolution_report = await self.verification_agent.verify_incident_recovery(
+            incident_id=incident_id,
+            correlation_id=decision.approval_id,
+            remediation_type=remediation_type,
+            root_cause=root_cause,
+            observation_duration_seconds=settings.PROD_VERIFICATION_WINDOW_SECONDS
+        )
+
+        # Dispatch A2A Resolution Notification
+        await a2a_dispatcher.send_a2a_message(
+            sender="VerificationAgent",
+            receiver="MagenticManagerAgent",
+            correlation_id=decision.approval_id,
+            payload_type="ResolutionReport",
+            payload=resolution_report.model_dump(mode="json"),
+            target_queue=settings.APPROVAL_QUEUE,
+            message_type="RESOLUTION_NOTIFICATION"
+        )
+
+        # Discord Notification
+        from telemetry.discord_notifier import discord_notifier
+        try:
+            await discord_notifier.notify_verification_result(resolution_report)
+        except Exception as ex:
+            logger.warning(f"Failed to post verification result to Discord: {ex}")
+
+        return {
+            "status": "completed",
+            "incident_id": incident_id,
+            "production_remediation": prod_apply_res.model_dump(mode="json"),
+            "resolution_report": resolution_report.model_dump(mode="json")
+        }
+
+    def _fallback_reasoner(
+        self,
+        agent_name: str,
+        system_instruction: str,
+        user_prompt: str,
+        context_data: Optional[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        ctx = context_data or {}
+        task_ledger = ctx.get("task_ledger", {})
+        status = task_ledger.get("status", "INVESTIGATING")
+
+        if status == "INVESTIGATING":
+            target = "DiagnosisAgent"
+        elif status == "SANDBOX_TESTING":
+            target = "RemediationAgent"
+        else:
+            target = "VerificationAgent"
+
+        return {
+            "target_agent": target,
+            "action_type": "TASK_ASSIGNMENT",
+            "instructions": f"Delegate next plan step to {target}",
+            "reasoning_summary": f"Magentic Manager selected {target} for status {status}"
+        }

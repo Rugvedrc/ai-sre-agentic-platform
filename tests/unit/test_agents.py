@@ -87,3 +87,33 @@ async def test_verification_agent():
     )
     assert report.incident_id == "inc-test-03"
     assert report.final_status in [IncidentStatus.CLOSED, IncidentStatus.ESCALATED]
+
+@pytest.mark.asyncio
+async def test_magentic_manager_dual_loop():
+    from agents.manager import MagenticManagerAgent
+    manager = MagenticManagerAgent()
+
+    incident = IncidentEvent(
+        incident_id="inc-mag-01",
+        correlation_id="corr-mag-01",
+        severity=SeverityLevel.HIGH,
+        summary="Magentic test incident",
+        symptoms=["Latency spike"],
+        initial_metrics={"active_fault": "latency_degradation"}
+    )
+
+    task_ledger, progress_ledger = manager.initialize_ledgers(incident)
+    assert len(task_ledger.plan_steps) == 4
+    assert progress_ledger.stall_count == 0
+
+    # Simulate subtask failures to trigger Outer Loop stall recovery
+    progress_ledger.stall_count = 3
+    task_ledger, progress_ledger, dec = await manager.evaluate_next_step(
+        task_ledger,
+        progress_ledger,
+        latest_result={"agent_name": "DiagnosisAgent", "step_name": "Step 1", "status": "FAILED", "summary": "Failed subtask"}
+    )
+
+    assert progress_ledger.stall_count == 0  # Reset after re-planning
+    assert any("Fallback Step" in step for step in task_ledger.plan_steps)
+

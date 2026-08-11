@@ -1,7 +1,7 @@
 # System Architecture Documentation
 
 ## High-Level Overview
-The Azure AI-SRE Platform monitors a continuous synthetic microservice workload using stream processing and multi-agent reasoning powered by Microsoft Foundry (`gpt-5-mini`) and Azure Cloud native components.
+The **Azure AI-SRE Platform** monitors continuous synthetic microservice workloads using stream processing and an enterprise **Magentic Dual-Loop Lead Orchestrator Architecture** powered by Microsoft Foundry (`gpt-5-mini`) and Azure Cloud native components.
 
 ```
 Synthetic Prod Service  ──► Azure Event Hubs  ──► Telemetry Stream Processor
@@ -10,32 +10,36 @@ Synthetic Prod Service  ──► Azure Event Hubs  ──► Telemetry Stream P
                                                     Monitoring Agent
                                                            │
                                                            ▼
-                                                 Service Bus (`incidents`)
+                                              Service Bus (`incidents`)
                                                            │
                                                            ▼
-                                                    Diagnosis Agent
-                                                     (KQL Query Tools)
+                                            ┌─────────────────────────────┐
+                                            │ Lead Orchestrator (Manager) │
+                                            │  [ MagenticManagerAgent ]   │
+                                            │ - Task Ledger (Outer Loop)  │
+                                            │ - Progress Ledger (Inner)   │
+                                            └──────────────┬──────────────┘
+                                                           │
+                  ┌────────────────────────────────────────┼────────────────────────────────────────┐
+                  ▼                                        ▼                                        ▼
+           Diagnosis Agent                         Remediation Agent                        Verification Agent
+         (Log Analytics KQL)                     (Sandbox Validation)                           (SLA Audit)
+                  │                                        │                                        │
+                  └────────────────────────────────────────┼────────────────────────────────────────┘
                                                            │
                                                            ▼
-                                                    Remediation Agent
-                                                           │
-                                                    Sandbox Testing
+                                                Service Bus (`approvals`)
                                                            │
                                                            ▼
-                                                 Service Bus (`approvals`)
-                                                           │
-                                                           ▼
-                                               Human Approval Control Plane
+                                              Human Approval Control Plane
                                                            │ (Approved)
                                                            ▼
-                                               Production Remediation Tool
-                                                           │
-                                                           ▼
-                                                   Verification Agent
+                                              Production Remediation Tool
 ```
 
-## Agent Design
-1. **Monitoring Agent**: Receives metric window context; avoids alert fatigue; emits structured `IncidentEvent`.
-2. **Diagnosis Agent**: Interrogates Log Analytics via read-only KQL tools (`query_application_logs`, `query_recent_exceptions`); produces `DiagnosisReport`.
-3. **Remediation Agent**: Selects candidate patch strictly from authorized tool catalog; applies patch to Sandbox; runs validation suite; submits `ApprovalRequestPayload`.
-4. **Verification Agent**: Audits production telemetry post-deployment to confirm health recovery (`CLOSED` vs `ESCALATED`).
+## Magentic Multi-Agent Design
+1. **Lead Orchestrator (`MagenticManagerAgent`)**: Lead Project Manager Agent implementing Magentic dual-loop control. Decomposes tasks into subtasks, maintains outer Task Ledger (facts, hypotheses, master plan), tracks inner Progress Ledger, performs stall detection, and dynamically adjusts execution plans.
+2. **Monitoring Agent**: Receives metric window context; avoids alert fatigue; emits structured `IncidentEvent` via A2A protocol.
+3. **Diagnosis Agent**: Interrogates Log Analytics via read-only KQL tools (`query_application_logs`, `query_recent_exceptions`); produces `DiagnosisReport` returned to Lead Orchestrator via `TASK_RESULT` A2A envelope.
+4. **Remediation Agent**: Selects candidate patch from catalog; applies patch to Sandbox; runs validation suite; submits `ApprovalRequestPayload`.
+5. **Verification Agent**: Audits production telemetry post-deployment to confirm SLA health recovery (`CLOSED` vs `ESCALATED`).

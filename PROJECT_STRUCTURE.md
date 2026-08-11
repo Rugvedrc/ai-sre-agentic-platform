@@ -41,6 +41,7 @@ ai-sre-agentic-platform/
 
 ### 2. `agents/` (Microsoft Foundry Agent Implementations)
 - **`agents/base.py`**: `BaseAgent` parent class that registers persistent agents in Microsoft Foundry and records App Insights execution timing.
+- **`agents/manager.py`**: `MagenticManagerAgent` Lead Orchestrator agent implementing Magentic dual-loop control (Task Ledger & Progress Ledger).
 - **`agents/monitoring.py`**: `MonitoringAgent` class evaluating telemetry anomaly windows and producing `IncidentEvent` payloads.
 - **`agents/diagnosis.py`**: `DiagnosisAgent` class executing KQL queries and deployment history tools to isolate root cause.
 - **`agents/remediation.py`**: `RemediationAgent` class applying candidate patches to Sandbox, running validation suites, and submitting approval requests.
@@ -66,14 +67,14 @@ ai-sre-agentic-platform/
 - **`models/diagnosis.py`**: `DiagnosisReport` and `EvidenceItem` schemas.
 - **`models/remediation.py`**: `RemediationStatus` and `ProductionRemediationResult` schemas.
 - **`models/approval.py`**: `ApprovalRequestPayload` and `ApprovalDecisionPayload` schemas.
-- **`models/a2a.py`**: Standardized `A2AMessage` envelope for Agent-to-Agent communication.
+- **`models/a2a.py`**: Standardized `A2AMessage` envelope alongside `TaskLedger`, `ProgressLedger`, `A2AMessageType`, and `ProgressEntry` schemas for Magentic dual-loop communication.
 
 ---
 
 ### 5. `orchestration/` (Workflows & A2A Protocols)
 - **`orchestration/telemetry_processor.py`**: `StreamTelemetryProcessor` sliding window aggregator over telemetry streams.
-- **`orchestration/a2a_dispatcher.py`**: `A2ADispatcher` routing structured A2A message envelopes over Service Bus queues.
-- **`orchestration/workflow.py`**: `WorkflowOrchestrator` coordinating the incident lifecycle from detection to verification.
+- **`orchestration/a2a_dispatcher.py`**: `A2ADispatcher` routing structured Magentic A2A message envelopes (`TASK_ASSIGNMENT`, `TASK_RESULT`, `PLAN_UPDATE`) over Service Bus queues.
+- **`orchestration/workflow.py`**: `WorkflowOrchestrator` coordinating incident lifecycles via `MagenticManagerAgent`.
 - **`orchestration/incident_worker.py`**: `IncidentWorker` background listener consuming Service Bus incident queues.
 
 ---
@@ -101,11 +102,14 @@ ai-sre-agentic-platform/
 
 ---
 
-### 8. `telemetry/` & `tests/`
+### 8. `telemetry/`, `docs/` & `tests/`
 - **`telemetry/discord_notifier.py`**: Rich embed Discord notification sender.
+- **`docs/A2A_MAGENTIC_ARCHITECTURE.md`**: Architectural specification of Microsoft Magentic-One Lead Orchestrator dual-loop architecture.
 - **`tests/chaos/test_failure_scenarios.py`**: End-to-end chaos acceptance tests.
 - **`tests/integration/test_telemetry_flow.py`**: Integration tests for stream processing.
-- **`tests/unit/test_agents.py`**: Unit tests for agent reasoning.
+- **`tests/unit/test_agents.py`**: Unit tests for subordinate agent reasoning.
+- **`tests/unit/test_magentic_a2a.py`**: Unit tests for Magentic Lead Orchestrator dual-loop task/progress ledgers and stall detection.
 - **`tests/unit/test_chaos.py`**: Chaos Engine fault injection tests.
 - **`tests/unit/test_tools.py`**: Security gate and tool execution unit tests.
 - **`tests/evaluation/test_agent_evaluation.py`**: Automated Agent Evaluation benchmark suite measuring MTTR, 0% false positives, and diagnosis precision.
+
