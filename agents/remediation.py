@@ -55,6 +55,8 @@ class RemediationAgent(BaseAgent):
             "run_sandbox_validation": run_sandbox_validation
         }
 
+        prompt = f"Synthesize candidate remediation for root cause: {diagnosis.probable_root_cause}"
+
         reasoning = await self.execute_reasoning(
             prompt=prompt,
             correlation_id=diagnosis.correlation_id,

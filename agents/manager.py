@@ -246,6 +246,7 @@ class MagenticManagerAgent(BaseAgent):
                     "summary": f"Probable root cause identified: '{diagnosis.probable_root_cause}' (confidence={diagnosis.confidence_score:.2f})",
                     "diagnosis": diagnosis.model_dump(mode="json")
                 }
+                task_ledger.status = LedgerStatus.SANDBOX_TESTING
 
             elif target_agent == "RemediationAgent":
                 if not last_diagnosis:
@@ -398,12 +399,16 @@ class MagenticManagerAgent(BaseAgent):
     ) -> Dict[str, Any]:
         ctx = context_data or {}
         task_ledger = ctx.get("task_ledger", {})
+        latest_result = ctx.get("latest_result", {})
         status = task_ledger.get("status", "INVESTIGATING")
+        last_agent = latest_result.get("agent_name", "")
 
-        if status == "INVESTIGATING":
-            target = "DiagnosisAgent"
-        elif status == "SANDBOX_TESTING":
+        if last_agent == "DiagnosisAgent" or status == "SANDBOX_TESTING":
             target = "RemediationAgent"
+        elif last_agent == "RemediationAgent" or status == "AWAITING_APPROVAL":
+            target = "VerificationAgent"
+        elif status == "INVESTIGATING":
+            target = "DiagnosisAgent"
         else:
             target = "VerificationAgent"
 
