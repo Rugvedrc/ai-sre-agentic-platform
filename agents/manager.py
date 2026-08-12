@@ -155,7 +155,8 @@ class MagenticManagerAgent(BaseAgent):
 
         prompt = (
             f"Evaluate Task Ledger and Progress Ledger for Incident {task_ledger.incident_id}.\n"
-            f"Current Status: {task_ledger.status.value}. Facts: {len(task_ledger.facts)}. "
+            f"Current Status: {task_ledger.status.value}. Confirmed Facts: {len(task_ledger.facts)}.\n"
+            f"If Diagnosis is completed and a root cause was identified, select 'RemediationAgent' next.\n"
             f"Select next target subordinate agent (DiagnosisAgent, RemediationAgent, VerificationAgent)."
         )
 
@@ -204,6 +205,9 @@ class MagenticManagerAgent(BaseAgent):
             )
             
             target_agent = decision.get("target_agent", "DiagnosisAgent")
+            if last_diagnosis is not None and target_agent in ["DiagnosisAgent", "MonitoringAgent"]:
+                target_agent = "RemediationAgent"
+
             action_type = decision.get("action_type", "TASK_ASSIGNMENT")
             instructions = decision.get("instructions", "Execute next step")
 
