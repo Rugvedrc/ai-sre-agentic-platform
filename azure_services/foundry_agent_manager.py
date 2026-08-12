@@ -1,5 +1,6 @@
 import logging
 import json
+import asyncio
 from typing import Dict, Any, Optional, List
 from config.settings import settings
 from azure_services.identity import get_azure_credential

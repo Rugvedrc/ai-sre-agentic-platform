@@ -113,15 +113,7 @@ class MagenticManagerAgent(BaseAgent):
         correlation_id = task_ledger.incident_id
         logger.info(f"MAGENTIC MANAGER: Evaluating dual-loop turn for Incident '{task_ledger.incident_id}' (Stalls={progress_ledger.stall_count}/{progress_ledger.max_stalls})...")
 
-        # 1. Check for Stall Recovery (Outer Loop Re-planning Trigger)
-        if progress_ledger.stall_count >= progress_ledger.max_stalls:
-            logger.warning(f"MAGENTIC MANAGER: Stall threshold reached ({progress_ledger.stall_count} stalls). Triggering Outer Loop Re-planning!")
-            task_ledger.hypotheses.append("Hypothesis 3 (Fallback): General configuration rollback to known-good baseline v1.0.0 due to subtask stall.")
-            task_ledger.plan_steps.append("Fallback Step: Force restore known-good baseline configuration in Sandbox.")
-            task_ledger.facts.append(f"Subtask execution stalled at {datetime.utcnow().isoformat()}. Outer Loop injected fallback recovery step.")
-            progress_ledger.stall_count = 0
-
-        # 2. Process latest subtask result
+        # 1. Process latest subtask result
         if latest_result:
             result_status = latest_result.get("status", "SUCCESS")
             agent_name = latest_result.get("agent_name", "SubordinateAgent")
@@ -145,6 +137,14 @@ class MagenticManagerAgent(BaseAgent):
             elif result_status in ["FAILED", "STALLED"]:
                 progress_ledger.stall_count += 1
                 logger.warning(f"MAGENTIC MANAGER: Incrementing stall count ({progress_ledger.stall_count}/{progress_ledger.max_stalls}) due to {result_status} from {agent_name}")
+
+        # 2. Check for Stall Recovery (Outer Loop Re-planning Trigger)
+        if progress_ledger.stall_count >= progress_ledger.max_stalls:
+            logger.warning(f"MAGENTIC MANAGER: Stall threshold reached ({progress_ledger.stall_count} stalls). Triggering Outer Loop Re-planning!")
+            task_ledger.hypotheses.append("Hypothesis 3 (Fallback): General configuration rollback to known-good baseline v1.0.0 due to subtask stall.")
+            task_ledger.plan_steps.append("Fallback Step: Force restore known-good baseline configuration in Sandbox.")
+            task_ledger.facts.append(f"Subtask execution stalled at {datetime.utcnow().isoformat()}. Outer Loop injected fallback recovery step.")
+            progress_ledger.stall_count = 0
 
         # 3. Model Reasoning for Next Delegation
         ctx = {
