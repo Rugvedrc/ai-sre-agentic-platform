@@ -56,10 +56,21 @@ class MonitoringAgent(BaseAgent):
             f"active_fault='{ctx['active_fault']}'."
         )
         
+        tools = [
+            {"name": "query_metrics", "description": "Interrogate service metrics baseline", "parameters": {"type": "object", "properties": {"metric_name": {"type": "string"}}}},
+            {"name": "inspect_service_health", "description": "Check microservice health status", "parameters": {"type": "object", "properties": {"target_environment": {"type": "string"}}}}
+        ]
+        executors = {
+            "query_metrics": query_metrics,
+            "inspect_service_health": inspect_service_health
+        }
+
         reasoning = await self.execute_reasoning(
             prompt=prompt,
             correlation_id=correlation_id,
-            context_data=ctx
+            context_data=ctx,
+            available_tools=tools,
+            tool_executors=executors
         )
 
         is_incident = reasoning.get("is_incident", False)

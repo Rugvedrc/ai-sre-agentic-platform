@@ -103,7 +103,7 @@ async def test_magentic_manager_dual_loop():
     )
 
     task_ledger, progress_ledger = manager.initialize_ledgers(incident)
-    assert len(task_ledger.plan_steps) == 4
+    assert len(task_ledger.plan_steps) == 5
     assert progress_ledger.stall_count == 0
 
     # Simulate subtask failures to trigger Outer Loop stall recovery

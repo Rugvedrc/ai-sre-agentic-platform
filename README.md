@@ -1,106 +1,183 @@
 # Enterprise Autonomous Azure AI-SRE Platform
 
-An enterprise-grade Autonomous Site Reliability Engineering (SRE) system built with **Microsoft Azure** and **Microsoft Foundry**.
+An enterprise-grade, event-driven **Autonomous Site Reliability Engineering (AI-SRE) Platform** powered by **Microsoft Azure**, **Microsoft AI Foundry**, **Azure Service Bus**, and **OpenAI Function Calling**.
+
+Inspired by Microsoft AutoGen Magentic-One specifications, this system continuously monitors production microservices 24/7, detects anomalous failures, dynamically delegates tasks to specialized AI SRE agents over an **Agent-to-Agent (A2A) Service Bus control plane**, validates candidate fixes in isolated sandbox containers, and enforces strict human-in-the-loop approval gates before production execution.
 
 ---
 
-## 💡 What It Does
-
-This platform continuously monitors production microservices 24/7. When an abnormal failure or latency spike occurs, an autonomous team of AI Agents investigates the issue using real telemetry and logs, tests candidate fixes in a sandbox container, requests human operator approval, and applies the approved fix safely to production.
+## 🏛️ System Architecture Overview
 
 ```text
-Synthetic Production Telemetry Stream
-                 │ (Anomaly Trigger)
-                 ▼
-          MonitoringAgent
-                 │ (A2A Task Assignment)
-                 ▼
-    ┌─────────────────────────────────────────┐
-    │  Lead Orchestrator (Manager Agent)      │
-    │  - Outer Loop: Task Ledger & Master Plan│
-    │  - Inner Loop: Progress Ledger & Stalls │
-    └────────────────────┬────────────────────┘
-                         │
-        ┌────────────────┼────────────────┐
-        ▼                ▼                ▼
- DiagnosisAgent   RemediationAgent  VerificationAgent
-(Log Analytics KQL) (Sandbox Patch)  (SLA Audit)
-                         │
-                         ▼
-        Human Approval Gate ──► Discord Alert + Control Plane API
-                         │ (Approved Token)
-                         ▼
-        Production Remediation ──► Verified Recovery
+               ┌────────────────────────────────────────────────────────┐
+               │         Event Hubs Stream Telemetry Ingestion          │
+               └───────────────────────────┬────────────────────────────┘
+                                           │
+                                           ▼
+                                ┌──────────────────────┐
+                                │ Stream Processor     │ (Breach Score >= 0.4)
+                                └──────────┬───────────┘
+                                           │
+                                           ▼
+                                ┌──────────────────────┐
+                                │   MonitoringAgent    │ (Evaluates Baseline Context)
+                                └──────────┬───────────┘
+                                           │ (A2A TASK_ASSIGNMENT)
+                                           ▼
+                                ┌──────────────────────┐
+                                │ Azure Service Bus    │
+                                │   (INCIDENT_QUEUE)   │
+                                └──────────┬───────────┘
+                                           │
+                                           ▼
+                                ┌──────────────────────┐
+                                │   IncidentWorker     │
+                                └──────────┬───────────┘
+                                           │
+                                           ▼
+                    ┌─────────────────────────────────────────────┐
+                    │       MagenticManagerAgent (Lead)           │
+                    │  - Outer Loop: TaskLedger (Facts/Plan)      │
+                    │  - Inner Loop: ProgressLedger (Stalls)      │
+                    │  - Dynamic LLM Target Agent Decision        │
+                    └───────┬─────────────────────────────┬───────┘
+                            │                             │
+    (A2A TASK_ASSIGNMENT)   │                             │   (A2A TASK_ASSIGNMENT)
+                            ▼                             ▼
+                 ┌────────────────────┐        ┌────────────────────┐
+                 │   DiagnosisAgent   │        │  RemediationAgent  │
+                 │(KQL/Logs/Tool Loop)│        │ (Sandbox/Test Loop)│
+                 └──────────┬─────────┘        └──────────┬─────────┘
+                            │                             │
+       (A2A TASK_RESULT)    │                             │   (A2A TASK_RESULT)
+                            └──────────────┬──────────────┘
+                                           │
+                                           ▼
+                                ┌──────────────────────┐
+                                │ Human Approval Gate  │ ──► Control Plane API / Discord
+                                └──────────┬───────────┘
+                                           │ (Single-Use Token: appr-token-*)
+                                           ▼
+                                ┌──────────────────────┐
+                                │ Production Patch     │ (Catalog Constrained)
+                                └──────────┬───────────┘
+                                           │
+                                           ▼
+                                ┌──────────────────────┐
+                                │  VerificationAgent   │ (Independent Post-SLA Audit)
+                                └──────────────────────┘
 ```
 
 ---
 
-## 🛠️ Key Features
+## ⚡ Architectural Core Highlights
 
-- **Magentic Lead Orchestrator Architecture**: Inspired by Microsoft Magentic-One specifications, featuring a **Lead Orchestrator Manager Agent** (`MagenticManagerAgent`) managing subordinate agents.
-- **Dual-Loop Control Mechanism**:
-  - **Outer Loop (Task Ledger)**: Maintains high-level facts, hypotheses, master plan, and dynamic re-planning on subtask stalls.
-  - **Inner Loop (Progress Ledger)**: Tracks subordinate subtask execution, performs stall detection (`stall_count`), and records agent reflections.
-- **Real-Time Telemetry Streaming**: Streaming metrics ingested via **Azure Event Hubs**.
-- **Microsoft Foundry Persistent Agents**: 5 persistent agents (`LeadOrchestrator`, `MonitoringAgent`, `DiagnosisAgent`, `RemediationAgent`, `VerificationAgent`) registered directly in **Microsoft Foundry**.
-- **Enterprise Agent-to-Agent (A2A) Protocol**: Structured inter-agent message envelopes (`TASK_ASSIGNMENT`, `TASK_RESULT`, `PLAN_UPDATE`, `RESOLUTION_NOTIFICATION`) routed over **Azure Service Bus**.
-- **Log Analytics & KQL Queries**: Automated log investigation executed using `LogsQueryClient`.
-- **Isolated Sandbox Execution**: Remediation patches are validated in an isolated sandbox environment before human review.
-- **Human-in-the-Loop Security Gate**: Production changes strictly require a signed, single-use approval token.
-- **Zero-Secret Identity**: Authenticated via `DefaultAzureCredential` and Azure Managed Identity (`az login`).
-- **Discord Alerts**: Real-time notifications for new approval requests, human decisions, and incident closures.
+### 1. Genuine Agent-to-Agent (A2A) Message-Driven Control Plane
+Inter-agent communication executes asynchronously over **Azure Service Bus queues** (`incidents`, `approvals`, `agent_tasks`).
+- Every message is wrapped in a standardized `A2AMessage` envelope containing `message_id`, `correlation_id`, `sender_agent`, `receiver_agent`, `message_type`, `payload`, `task_ledger`, and `progress_ledger`.
+- Subordinate agents receive `TASK_ASSIGNMENT` events over Service Bus and reply with `TASK_RESULT` events to drive state transitions.
+
+### 2. Autonomous Dynamic Agent Delegation
+The Lead Orchestrator (`MagenticManagerAgent`) does NOT follow a hardcoded Python loop. On every turn:
+- The Manager queries the LLM with current `TaskLedger` facts and `ProgressLedger` entries.
+- The LLM's dynamic output (`target_agent`) dictates which agent receives the next A2A `TASK_ASSIGNMENT` message.
+- The Manager can dynamically select `DiagnosisAgent`, request additional evidence from `MonitoringAgent`, route to `RemediationAgent`, or trigger dynamic replanning.
+
+### 3. Native OpenAI Function Tool Calling
+Agents do not rely on Python pre-fetching. Tool schemas (`query_application_logs`, `query_metrics`, `apply_sandbox_remediation`, `verify_production_health`) are registered as native OpenAI Function Tools.
+- During execution turn, if the LLM emits a `tool_calls` request, `foundry_agent_manager` executes the target Python tool dynamically, appends `role: "tool"` responses to the conversation, and allows the model to continue multi-turn reasoning.
+
+### 4. Magentic Dual-Loop Control Engine
+- **Outer Loop (`TaskLedger`)**: Tracks high-level facts, hypotheses, master plan steps, and global status.
+- **Inner Loop (`ProgressLedger`)**: Records subtask action logs, reflection notes, and consecutive stall counts (`stall_count`).
+- **Stall Recovery**: If 3 consecutive subtask failures occur, Outer Loop re-planning injects fallback recovery steps into the master plan.
+
+### 5. Enterprise Safety Architecture
+- **Isolated Sandbox Pre-Validation**: Candidate remediation patches are applied and regression-tested in an isolated container sandbox (`services/sandbox`) before approval submission.
+- **Gated Human Approval**: Production execution strictly requires explicit authorization from the Control Plane (`services/control_plane`).
+- **Cryptographic Single-Use Tokens**: Approvals issue signed tokens (`appr-token-*`). Token consumption is tracked in `PersistentStateStore` (SQLite/Azure Table) and memory. Attempted token reuse is blocked with `PermissionError`.
+- **Authorized Remediation Catalog**: Production execution is constrained to authorized operations (`restore_known_good_config`, `clear_cache`, `toggle_circuit_breaker`, `restart_service`).
 
 ---
 
-## 🚀 Quick Start
+## 🛠️ Specialized AI SRE Agent Roster
 
-### 1. Install Dependencies
+| Agent Name | Microsoft Foundry Spec | Primary Tools | Role Description |
+| :--- | :--- | :--- | :--- |
+| **MagenticManagerAgent** | Lead Orchestrator | A2A Dispatcher, Dual Ledgers | Governs master plan, evaluates task progress, detects stalls, and dynamically delegates subtasks to subordinate agents over A2A. |
+| **MonitoringAgent** | Stream Evaluator | `query_metrics`, `inspect_service_health` | Interrogates real-time metric baselines to distinguish transient noise from true sustained production incidents. |
+| **DiagnosisAgent** | Root Cause Investigator | `query_application_logs`, `query_dependency_failures`, `inspect_recent_deployments` | Executes KQL log queries against Azure Log Analytics to isolate exception patterns and software regressions. |
+| **RemediationAgent** | Patch Synthesizer | `apply_sandbox_remediation`, `run_sandbox_validation`, `submit_approval_request` | Synthesizes candidate patches, applies fix to Sandbox container, runs validation suite, and submits Approval Request to Control Plane. |
+| **VerificationAgent** | SLA Health Auditor | `verify_production_health` | Conducts independent post-remediation telemetry audits to verify recovery to SLA baselines (<2% error rate, <200ms latency). |
+
+---
+
+## 🚀 Quickstart & Setup Guide
+
+### 1. Repository Setup & Dependencies
+Clone the repository and install editable dependencies:
 ```bash
+git clone https://github.com/Rugvedrc/ai-sre-agentic-platform.git
+cd ai-sre-agentic-platform
 pip install -e .
 ```
 
-### 2. Configure Azure Environment
-Authenticate to Azure:
+### 2. Azure Authentication & Configuration
+Authenticate to Azure CLI:
 ```bash
 az login
 ```
 
-Create a `.env` file (copied from `.env.example`):
+Configure `.env` file (copied from `.env.example`):
 ```env
 AZURE_RESOURCE_GROUP=ai-sre-rg
+AZURE_LOCATION=eastus2
 FOUNDRY_PROJECT_ENDPOINT=https://ai-sre-core.services.ai.azure.com/api/projects/ai-sre
 FOUNDRY_MODEL_DEPLOYMENT=gpt-5-mini
 EVENT_HUB_NAMESPACE=ai-sre-events.servicebus.windows.net
 SERVICE_BUS_NAMESPACE=ai-sre-bus.servicebus.windows.net
 LOG_ANALYTICS_WORKSPACE_ID=your-workspace-id
 DISCORD_WEBHOOK_URL=your-discord-webhook-url
+MOCK_AZURE_SERVICES=false
 ```
 
-### 3. Run Test Suite
+### 3. Run Automated Test Suite
+Execute unit and integration tests:
 ```bash
-python -m pytest tests/
+python -m pytest tests/unit/
 ```
 
-### 4. Start Local System Stack
+### 4. Launch Local Microservice Stack
+Start all background services (Synthetic Production on :8000, Sandbox Container on :8001, Control Plane on :8002, Service Bus Worker):
 ```bash
 python start_system.py
 ```
 
-### 5. Run Interactive End-to-End Demo
+### 5. Execute Interactive End-to-End Demo
+Inject a synthetic failure scenario and walk through the autonomous resolution flow:
 ```bash
-python run_demo.py --interactive
+python run_demo.py --interactive --fault latency_degradation
 ```
 
 ---
 
-## 🏛️ Project Architecture
+## 📋 End-to-End Incident Resolution Flow
 
-| Component | Technology | Role |
-| :--- | :--- | :--- |
-| **Synthetic Production** | FastAPI / Uvicorn (Port 8000) | Simulates production traffic and chaos fault scenarios |
-| **Stream Processing** | Azure Event Hubs | Aggregates sliding window metric streams |
-| **Agent Reasoning** | Microsoft Foundry (`gpt-5-mini`) | Autonomous diagnosis, remediation, and verification reasoning |
-| **Queue / A2A Router** | Azure Service Bus | Asynchronous agent-to-agent message transport |
-| **Isolated Sandbox** | FastAPI (Port 8001) | Isolated container for testing candidate patches |
-| **Control Plane API** | FastAPI (Port 8002) | REST API for human operator approval/rejection |
-| **Observability** | Azure Log Analytics & App Insights | Distributed tracing, KQL queries, and audit logs |
+1. **Failure Injection**: Chaos engine injects 1150ms latency spike in `synthetic_prod` microservice.
+2. **Stream Processing**: `StreamTelemetryProcessor` detects sliding window anomaly (breach score = 1.20).
+3. **Monitoring Evaluation**: `MonitoringAgent` confirms sustained incident `inc-XXXXXX` and dispatches A2A message to `INCIDENT_QUEUE`.
+4. **Dynamic Delegation**: `MagenticManagerAgent` receives event, evaluates dual ledgers, selects `DiagnosisAgent`.
+5. **KQL Log Investigation**: `DiagnosisAgent` executes KQL queries against Log Analytics and identifies root cause.
+6. **Sandbox Pre-Testing**: `RemediationAgent` applies candidate patch to Sandbox container (`:8001`) and executes automated regression suite.
+7. **Human Approval Gate**: Sandbox proof passes; `submit_approval_request` registers pending request in Control Plane (`:8002`) and sends Discord alert.
+8. **Operator Decision**: Operator approves via REST API (`POST /approvals/{id}/approve`). Single-use token `appr-token-*` is issued.
+9. **Production Execution**: Production tool validates token, verifies non-consumption, checks catalog authorization, and applies fix.
+10. **Post-SLA Audit**: `VerificationAgent` audits production telemetry post-fix and emits `RESOLUTION_NOTIFICATION` closing the incident.
+
+---
+
+## 📄 License & Contact
+
+Distributed under the MIT License. See `LICENSE` for details.
+- **Author**: Rugved (<https://github.com/Rugvedrc>)
+- **Repository**: [Rugvedrc/ai-sre-agentic-platform](https://github.com/Rugvedrc/ai-sre-agentic-platform)

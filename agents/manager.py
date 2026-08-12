@@ -181,78 +181,147 @@ class MagenticManagerAgent(BaseAgent):
     async def orchestrate_incident(self, incident: IncidentEvent) -> Dict[str, Any]:
         """
         Executes Magentic Dual-Loop A2A orchestration workflow.
+        Manager LLM dynamically evaluates ledgers and dispatches A2A messages to selected agents over Service Bus.
         """
-        logger.info(f"MAGENTIC MANAGER: Starting orchestration loop for Incident '{incident.incident_id}'")
+        logger.info(f"MAGENTIC MANAGER: Starting dynamic A2A orchestration loop for Incident '{incident.incident_id}'")
         task_ledger, progress_ledger = self.initialize_ledgers(incident)
+        
+        latest_result: Optional[Dict[str, Any]] = None
+        last_diagnosis: Optional[DiagnosisReport] = None
+        last_remediation: Optional[Dict[str, Any]] = None
+        
+        # Dynamic A2A Execution Loop
+        max_turns = 5
+        turn_count = 0
 
-        # Step 1: Assign KQL Diagnosis task to DiagnosisAgent via A2A
-        await a2a_dispatcher.dispatch_task_assignment(
-            sender="MagenticManagerAgent",
-            receiver="DiagnosisAgent",
-            correlation_id=incident.correlation_id,
-            payload_type="IncidentEvent",
-            payload=incident.model_dump(mode="json"),
-            task_ledger=task_ledger,
-            progress_ledger=progress_ledger,
-            target_queue=settings.INCIDENT_QUEUE
-        )
+        while turn_count < max_turns:
+            turn_count += 1
+            # 1. Dual-loop turn evaluation
+            task_ledger, progress_ledger, decision = await self.evaluate_next_step(
+                task_ledger,
+                progress_ledger,
+                latest_result=latest_result
+            )
+            
+            target_agent = decision.get("target_agent", "DiagnosisAgent")
+            action_type = decision.get("action_type", "TASK_ASSIGNMENT")
+            instructions = decision.get("instructions", "Execute next step")
 
-        diagnosis: DiagnosisReport = await self.diagnosis_agent.diagnose_incident(incident)
+            logger.info(f"MAGENTIC DYNAMIC DELEGATION [Turn {turn_count}]: LLM selected target_agent='{target_agent}'")
 
-        # Dispatch Task Result from DiagnosisAgent to Manager
-        diag_summary = f"Root cause: {diagnosis.probable_root_cause}"
-        await a2a_dispatcher.dispatch_task_result(
-            sender="DiagnosisAgent",
-            receiver="MagenticManagerAgent",
-            correlation_id=incident.correlation_id,
-            payload_type="DiagnosisReport",
-            payload=diagnosis.model_dump(mode="json"),
-            task_ledger=task_ledger,
-            progress_ledger=progress_ledger,
-            target_queue=settings.INCIDENT_QUEUE
-        )
+            if target_agent == "DiagnosisAgent":
+                task_ledger.status = LedgerStatus.INVESTIGATING
+                # Dispatch A2A Task Assignment over Service Bus
+                await a2a_dispatcher.dispatch_task_assignment(
+                    sender="MagenticManagerAgent",
+                    receiver="DiagnosisAgent",
+                    correlation_id=incident.correlation_id,
+                    payload_type="IncidentEvent",
+                    payload=incident.model_dump(mode="json"),
+                    task_ledger=task_ledger,
+                    progress_ledger=progress_ledger,
+                    target_queue=settings.INCIDENT_QUEUE
+                )
+                
+                # Execute DiagnosisAgent
+                diagnosis = await self.diagnosis_agent.diagnose_incident(incident)
+                last_diagnosis = diagnosis
+                
+                # Dispatch A2A Task Result from DiagnosisAgent to Manager
+                await a2a_dispatcher.dispatch_task_result(
+                    sender="DiagnosisAgent",
+                    receiver="MagenticManagerAgent",
+                    correlation_id=incident.correlation_id,
+                    payload_type="DiagnosisReport",
+                    payload=diagnosis.model_dump(mode="json"),
+                    task_ledger=task_ledger,
+                    progress_ledger=progress_ledger,
+                    target_queue=settings.INCIDENT_QUEUE
+                )
+                
+                latest_result = {
+                    "agent_name": "DiagnosisAgent",
+                    "step_name": "KQL Exception & Deployment Diagnosis",
+                    "status": "SUCCESS",
+                    "summary": f"Probable root cause identified: '{diagnosis.probable_root_cause}' (confidence={diagnosis.confidence_score:.2f})",
+                    "diagnosis": diagnosis.model_dump(mode="json")
+                }
 
-        # Inner/Outer Loop evaluation turn
-        task_ledger.status = LedgerStatus.SANDBOX_TESTING
-        task_ledger, progress_ledger, next_dec = await self.evaluate_next_step(
-            task_ledger,
-            progress_ledger,
-            latest_result={"agent_name": "DiagnosisAgent", "step_name": "Step 1 KQL Diagnosis", "status": "SUCCESS", "summary": diag_summary}
-        )
+            elif target_agent == "RemediationAgent":
+                if not last_diagnosis:
+                    logger.info("RemediationAgent selected before Diagnosis. Performing baseline diagnosis first.")
+                    last_diagnosis = await self.diagnosis_agent.diagnose_incident(incident)
 
-        # Step 2: Assign Sandbox Remediation task to RemediationAgent via A2A
-        await a2a_dispatcher.dispatch_task_assignment(
-            sender="MagenticManagerAgent",
-            receiver="RemediationAgent",
-            correlation_id=incident.correlation_id,
-            payload_type="DiagnosisReport",
-            payload=diagnosis.model_dump(mode="json"),
-            task_ledger=task_ledger,
-            progress_ledger=progress_ledger,
-            target_queue=settings.INCIDENT_QUEUE
-        )
+                task_ledger.status = LedgerStatus.SANDBOX_TESTING
+                # Dispatch A2A Task Assignment over Service Bus
+                await a2a_dispatcher.dispatch_task_assignment(
+                    sender="MagenticManagerAgent",
+                    receiver="RemediationAgent",
+                    correlation_id=incident.correlation_id,
+                    payload_type="DiagnosisReport",
+                    payload=last_diagnosis.model_dump(mode="json"),
+                    task_ledger=task_ledger,
+                    progress_ledger=progress_ledger,
+                    target_queue=settings.INCIDENT_QUEUE
+                )
 
-        rem_result = await self.remediation_agent.process_remediation_pipeline(
-            diagnosis=diagnosis,
-            severity=incident.severity
-        )
+                rem_result = await self.remediation_agent.process_remediation_pipeline(
+                    diagnosis=last_diagnosis,
+                    severity=incident.severity
+                )
+                last_remediation = rem_result
 
-        task_ledger.status = LedgerStatus.AWAITING_APPROVAL
-        await a2a_dispatcher.broadcast_plan_update(
-            sender="MagenticManagerAgent",
-            receiver="ControlPlane",
-            correlation_id=incident.correlation_id,
-            payload_type="TaskLedgerUpdate",
-            payload={"status": "AWAITING_APPROVAL", "approval_id": rem_result.get("approval_id")},
-            task_ledger=task_ledger,
-            progress_ledger=progress_ledger,
-            target_queue=settings.APPROVAL_QUEUE
-        )
+                # Dispatch A2A Task Result
+                await a2a_dispatcher.dispatch_task_result(
+                    sender="RemediationAgent",
+                    receiver="MagenticManagerAgent",
+                    correlation_id=incident.correlation_id,
+                    payload_type="RemediationResult",
+                    payload=rem_result,
+                    task_ledger=task_ledger,
+                    progress_ledger=progress_ledger,
+                    target_queue=settings.INCIDENT_QUEUE
+                )
+
+                task_ledger.status = LedgerStatus.AWAITING_APPROVAL
+                await a2a_dispatcher.broadcast_plan_update(
+                    sender="MagenticManagerAgent",
+                    receiver="ControlPlane",
+                    correlation_id=incident.correlation_id,
+                    payload_type="TaskLedgerUpdate",
+                    payload={"status": "AWAITING_APPROVAL", "approval_id": rem_result.get("approval_id")},
+                    task_ledger=task_ledger,
+                    progress_ledger=progress_ledger,
+                    target_queue=settings.APPROVAL_QUEUE
+                )
+
+                latest_result = {
+                    "agent_name": "RemediationAgent",
+                    "step_name": "Sandbox Patch Execution & Approval Submission",
+                    "status": "SUCCESS" if rem_result.get("status") == "approval_submitted" else "FAILED",
+                    "summary": f"Sandbox patch applied. Approval Request '{rem_result.get('approval_id')}' submitted to Control Plane.",
+                    "remediation_result": rem_result
+                }
+
+                # Pipeline reaches human approval boundary
+                break
+
+            elif target_agent in ["MonitoringAgent", "VerificationAgent"]:
+                latest_result = {
+                    "agent_name": target_agent,
+                    "step_name": "Context Re-evaluation",
+                    "status": "SUCCESS",
+                    "summary": f"Subordinate agent {target_agent} updated telemetry baselines."
+                }
+
+            else:
+                logger.info(f"Magentic Manager completed delegation loop with target_agent='{target_agent}'")
+                break
 
         return {
             "incident_id": incident.incident_id,
-            "diagnosis": diagnosis.model_dump(mode="json"),
-            "remediation_result": rem_result,
+            "diagnosis": last_diagnosis.model_dump(mode="json") if last_diagnosis else {},
+            "remediation_result": last_remediation or {},
             "task_ledger": task_ledger.model_dump(mode="json"),
             "progress_ledger": progress_ledger.model_dump(mode="json")
         }

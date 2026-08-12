@@ -71,10 +71,23 @@ class DiagnosisAgent(BaseAgent):
 
         prompt = f"Diagnose root cause for Incident {incident.incident_id}. Symptoms: {', '.join(incident.symptoms)}."
         
+        tools = [
+            {"name": "query_application_logs", "description": "Fetch application exception logs from Log Analytics", "parameters": {"type": "object", "properties": {"kql_filter": {"type": "string"}, "limit": {"type": "integer"}}}},
+            {"name": "query_dependency_failures", "description": "Query downstream dependency failure events", "parameters": {"type": "object", "properties": {}}},
+            {"name": "inspect_recent_deployments", "description": "Inspect recent service deployment logs", "parameters": {"type": "object", "properties": {}}}
+        ]
+        executors = {
+            "query_application_logs": query_application_logs,
+            "query_dependency_failures": query_dependency_failures,
+            "inspect_recent_deployments": inspect_recent_deployments
+        }
+
         reasoning = await self.execute_reasoning(
             prompt=prompt,
             correlation_id=incident.correlation_id,
-            context_data=ctx
+            context_data=ctx,
+            available_tools=tools,
+            tool_executors=executors
         )
 
         raw_evidence = reasoning.get("supporting_evidence", ["Log analytics exception match"])

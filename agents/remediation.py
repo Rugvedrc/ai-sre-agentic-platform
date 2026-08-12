@@ -46,11 +46,21 @@ class RemediationAgent(BaseAgent):
             "evidence": diagnosis.supporting_evidence
         }
 
-        prompt = f"Synthesize candidate remediation for root cause: {diagnosis.probable_root_cause}"
+        tools = [
+            {"name": "apply_sandbox_remediation", "description": "Apply candidate fix strictly to isolated Sandbox container", "parameters": {"type": "object", "properties": {"remediation_type": {"type": "string"}, "parameters": {"type": "object"}}}},
+            {"name": "run_sandbox_validation", "description": "Run automated regression test suite on Sandbox container", "parameters": {"type": "object", "properties": {"test_suite": {"type": "string"}}}}
+        ]
+        executors = {
+            "apply_sandbox_remediation": apply_sandbox_remediation,
+            "run_sandbox_validation": run_sandbox_validation
+        }
+
         reasoning = await self.execute_reasoning(
             prompt=prompt,
             correlation_id=diagnosis.correlation_id,
-            context_data=ctx
+            context_data=ctx,
+            available_tools=tools,
+            tool_executors=executors
         )
 
         rem_type = str(reasoning.get("remediation_type", "restore_known_good_config"))

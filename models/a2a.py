@@ -81,3 +81,6 @@ class A2AMessage(BaseModel):
     payload: Dict[str, Any] = Field(description="Structured message payload content")
     task_ledger: Optional[TaskLedger] = Field(default=None, description="Snapshot of Outer Loop Task Ledger")
     progress_ledger: Optional[ProgressLedger] = Field(default=None, description="Snapshot of Inner Loop Progress Ledger")
+    target_queue: Optional[str] = Field(default=None, description="Service Bus queue name for message delivery")
+    execution_status: Optional[str] = Field(default="PENDING", description="Status of A2A task processing: PENDING, COMPLETED, FAILED")
+

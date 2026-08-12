@@ -1,13 +1,13 @@
 # Enterprise Magentic Agent-to-Agent (A2A) Architecture
 
 ## Overview
-The **Azure AI-SRE Platform** utilizes a **Magentic Lead Orchestrator Architecture** (inspired by Microsoft AutoGen Magentic-One specifications). The system transitions traditional static procedural flows into a dynamic, event-driven multi-agent ecosystem governed by a **Lead Orchestrator (Manager Agent)**, specialized **Subordinate Agents**, a **Dual-Loop Control Mechanism**, and structured **Azure Service Bus A2A Envelopes**.
+The **Azure AI-SRE Platform** utilizes a **Magentic Lead Orchestrator Architecture** (inspired by Microsoft AutoGen Magentic-One specifications). The system operates as a dynamic, event-driven multi-agent ecosystem governed by a **Lead Orchestrator (Manager Agent)**, specialized **Subordinate Agents**, a **Dual-Loop Control Mechanism**, and structured **Azure Service Bus A2A Envelopes**.
 
 ---
 
-## Architectural Diagram
+## Architectural Specification
 
-```
+```text
                        ┌─────────────────────────────────────────────────────────────┐
                        │               Lead Orchestrator (Manager Agent)             │
                        │                 [ MagenticManagerAgent ]                    │
@@ -27,29 +27,32 @@ The **Azure AI-SRE Platform** utilizes a **Magentic Lead Orchestrator Architectu
              ▼                      ▼                                    ▼                      ▼
     ┌─────────────────┐   ┌─────────────────┐                  ┌─────────────────┐    ┌──────────────────┐
     │ MonitoringAgent │   │ DiagnosisAgent  │                  │RemediationAgent │    │VerificationAgent │
-    │ (Anomaly Evaluation)│ (Log Analytics KQL)│                  │(Sandbox Validation)│   │(SLA Audit)       │
+    │ (Anomaly Eval)  │   │(Log Analytics KQL)                 │(Sandbox Test)   │    │(SLA Audit)       │
     └─────────────────┘   └─────────────────┘                  └─────────────────┘    └──────────────────┘
 ```
 
 ---
 
-## Key Components
+## Key Technical Upgrades
 
-### 1. Lead Orchestrator (`MagenticManagerAgent`)
-Acts as the central project manager for incident response operations:
-- **Task Decomposition**: Breaks complex telemetry anomalies into actionable subtasks.
-- **Subordinate Delegation**: Assigns subtasks to domain-specialized agents using A2A message envelopes.
-- **Dual-Loop Control**: Separates high-level strategic planning from tactical execution tracking.
+### 1. Queue-Driven A2A Control Plane
+Inter-agent execution is event-driven over Azure Service Bus queues (`incidents`, `approvals`, `agent_tasks`).
+- Receiving a `TASK_ASSIGNMENT` A2A message over Service Bus triggers subordinate agent execution asynchronously.
+- Subordinate agents reply with a `TASK_RESULT` A2A message over Service Bus back to `MagenticManagerAgent`.
 
-### 2. Dual-Loop Control Mechanism
+### 2. LLM-Driven Dynamic Agent Delegation
+The Lead Orchestrator (`MagenticManagerAgent`) queries the LLM on every turn with the current `TaskLedger` and `ProgressLedger` context.
+- The LLM's dynamic selection (`target_agent`) dictates which agent receives the next A2A message over Service Bus.
+- Dynamic decisions enable fallback routing, extra evidence requests, sandbox pre-testing, or proceeding to human approval gates.
 
-#### A. Outer Loop (Task Ledger)
-- **`TaskLedger`**: Stores global incident context, confirmed findings (`facts`), active diagnostic theories (`hypotheses`), ordered plan steps (`plan_steps`), and overall status (`PLANNING`, `INVESTIGATING`, `SANDBOX_TESTING`, `AWAITING_APPROVAL`, `PROD_EXECUTING`, `VERIFYING`, `RESOLVED`, `FAILED`).
-- **Dynamic Re-planning**: If the inner loop detects a stall or execution error, the Outer Loop automatically re-evaluates hypotheses and injects fallback recovery steps into the master plan.
+### 3. Native OpenAI Function Tool Calling
+Agents do not rely on hardcoded Python calls. Tool function schemas (`query_application_logs`, `query_metrics`, `apply_sandbox_remediation`, `verify_production_health`) are passed to Azure OpenAI `chat.completions.create(tools=...)`.
+- If the LLM returns `tool_calls`, `foundry_agent_manager` executes the registered Python function dynamically, appends `role: "tool"` responses, and continues multi-turn reasoning.
 
-#### B. Inner Loop (Progress Ledger & Stall Detection)
-- **`ProgressLedger`**: Records history of subtask execution (`entries`), assigned agents, payloads sent, results received, reflection notes, and retry counts.
-- **Stall Detection**: Tracks consecutive subtask failures (`stall_count`). When stalls reach threshold (`max_stalls=3`), the inner loop triggers outer loop re-planning.
+### 4. Dual-Loop Control Mechanism
+- **Outer Loop (`TaskLedger`)**: Tracks global incident status, confirmed findings (`facts`), active theories (`hypotheses`), and plan steps (`plan_steps`).
+- **Inner Loop (`ProgressLedger`)**: Records subtask progress (`entries`), agent reflection notes, and consecutive subtask stalls (`stall_count`).
+- **Stall Recovery**: Triggered when `stall_count >= max_stalls` (3), injecting fallback steps into the master plan.
 
 ---
 
@@ -57,23 +60,16 @@ Acts as the central project manager for incident response operations:
 
 All inter-agent communication is packaged into standardized `A2AMessage` JSON envelopes transported across Azure Service Bus queues (`incidents`, `approvals`).
 
-### Message Types (`A2AMessageType`)
-- `TASK_ASSIGNMENT`: Lead Orchestrator -> Subordinate Agent (assigns targeted subtask).
-- `TASK_RESULT`: Subordinate Agent -> Lead Orchestrator (returns diagnostic evidence and execution results).
-- `TASK_FEEDBACK`: Lead Orchestrator -> Subordinate Agent (requests task retry or expanded search window).
-- `PLAN_UPDATE`: Lead Orchestrator -> Audit Log / System (broadcasts Task Ledger updates).
-- `APPROVAL_REQUEST`: Lead Orchestrator -> Control Plane (submits signed approval package).
-- `RESOLUTION_NOTIFICATION`: Lead Orchestrator -> Discord / Telemetry (emits final SLA audit report).
-
 ```json
 {
   "message_id": "a2a-7f8e9a1b",
-  "sender_agent": "LeadOrchestrator",
+  "sender_agent": "MagenticManagerAgent",
   "receiver_agent": "DiagnosisAgent",
   "correlation_id": "corr-inc-88392",
-  "timestamp": "2026-08-11T21:55:00Z",
+  "timestamp": "2026-08-12T15:20:00Z",
   "message_type": "TASK_ASSIGNMENT",
   "payload_type": "IncidentEvent",
+  "target_queue": "incidents",
   "payload": {
     "incident_id": "inc-88392",
     "severity": "HIGH",
@@ -95,14 +91,8 @@ All inter-agent communication is packaged into standardized `A2AMessage` JSON en
 ---
 
 ## Subordinate Agents Catalog
-1. **`MonitoringAgent`**: Evaluates continuous metric windows and confirms true incidents.
-2. **`DiagnosisAgent`**: Executes Log Analytics KQL queries to isolate root cause.
-3. **`RemediationAgent`**: Validates candidate patch in isolated Sandbox and creates human approval request.
-4. **`VerificationAgent`**: Audits production post-remediation SLA metrics to ensure complete recovery.
+1. **`MonitoringAgent`**: Evaluates continuous metric windows and confirms true incidents using `query_metrics` and `inspect_service_health`.
+2. **`DiagnosisAgent`**: Executes Log Analytics KQL queries using `query_application_logs` and `inspect_recent_deployments` to isolate root cause.
+3. **`RemediationAgent`**: Validates candidate patch in isolated Sandbox via `apply_sandbox_remediation` and creates human approval request via `submit_approval_request`.
+4. **`VerificationAgent`**: Audits production post-remediation SLA metrics via `verify_production_health` to ensure complete recovery.
 
----
-
-## Enterprise Benefits
-- **Zero Hardcoded Pipelines**: Reasoning and flow logic are dynamically managed by the Lead Orchestrator.
-- **Autonomous Stall Recovery**: Built-in stall detection prevents deadlocks during agent failures.
-- **Auditable Ledger Traceability**: Complete history of facts, hypotheses, and progress entries for post-mortem analysis.

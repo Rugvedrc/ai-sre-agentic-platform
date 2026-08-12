@@ -44,11 +44,20 @@ class VerificationAgent(BaseAgent):
             "health_res": health_res
         }
 
+        tools = [
+            {"name": "verify_production_health", "description": "Audit production service health and telemetry baselines post-remediation", "parameters": {"type": "object", "properties": {"incident_id": {"type": "string"}, "observation_duration_seconds": {"type": "integer"}}}}
+        ]
+        executors = {
+            "verify_production_health": verify_production_health
+        }
+
         prompt = f"Verify recovery for Incident {incident_id}. Telemetry status: {health_res.get('summary')}"
         reasoning = await self.execute_reasoning(
             prompt=prompt,
             correlation_id=correlation_id,
-            context_data=ctx
+            context_data=ctx,
+            available_tools=tools,
+            tool_executors=executors
         )
 
         final_status = IncidentStatus.CLOSED if is_recovered else IncidentStatus.ESCALATED

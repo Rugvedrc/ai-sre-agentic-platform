@@ -31,7 +31,8 @@ class BaseAgent:
         prompt: str,
         correlation_id: str,
         context_data: Optional[Dict[str, Any]] = None,
-        available_tools: Optional[List[Dict[str, Any]]] = None
+        available_tools: Optional[List[Dict[str, Any]]] = None,
+        tool_executors: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         start_time = time.time()
         logger.info(f"Microsoft Foundry Agent [{self.name}] starting execution (correlation_id={correlation_id})")
@@ -41,7 +42,9 @@ class BaseAgent:
             system_instruction=self.system_instructions,
             user_prompt=prompt,
             context_data=context_data,
-            correlation_id=correlation_id
+            correlation_id=correlation_id,
+            tools=available_tools,
+            tool_executors=tool_executors
         )
 
         duration_ms = (time.time() - start_time) * 1000.0

@@ -35,7 +35,8 @@ class A2ADispatcher:
             payload_type=payload_type,
             payload=payload,
             task_ledger=task_ledger,
-            progress_ledger=progress_ledger
+            progress_ledger=progress_ledger,
+            target_queue=target_queue
         )
 
         logger.info(
