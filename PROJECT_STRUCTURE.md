@@ -39,9 +39,9 @@ ai-sre-agentic-platform/
 
 ---
 
-### 2. `agents/` (Microsoft Foundry Agent Implementations)
-- **`agents/base.py`**: `BaseAgent` parent class that registers persistent agents in Microsoft Foundry and records App Insights execution timing.
-- **`agents/manager.py`**: `MagenticManagerAgent` Lead Orchestrator agent implementing Magentic dual-loop control (Task Ledger & Progress Ledger).
+### 2. `agents/` (LangGraph AI Agent Implementations)
+- **`agents/base.py`**: `BaseAgent` parent class registering agent specs in `LangGraphManager` and recording App Insights timing.
+- **`agents/manager.py`**: `MagenticManagerAgent` Lead Orchestrator agent building and executing the LangGraph `StateGraph` workflow with dual-loop control ledgers.
 - **`agents/monitoring.py`**: `MonitoringAgent` class evaluating telemetry anomaly windows and producing `IncidentEvent` payloads.
 - **`agents/diagnosis.py`**: `DiagnosisAgent` class executing KQL queries and deployment history tools to isolate root cause.
 - **`agents/remediation.py`**: `RemediationAgent` class applying candidate patches to Sandbox, running validation suites, and submitting approval requests.
@@ -49,10 +49,11 @@ ai-sre-agentic-platform/
 
 ---
 
-### 3. `azure_services/` (Azure SDK Integrations)
+### 3. `azure_services/` (Azure SDK & LangGraph Integrations)
 - **`azure_services/identity.py`**: `DefaultAzureCredential` provider for zero-secret authentication (`az login` / Managed Identity).
-- **`azure_services/foundry.py`**: OpenAI client initializer connected to Microsoft Foundry project endpoints.
-- **`azure_services/foundry_agent_manager.py`**: `FoundryAgentManager` class for registering persistent agent versions (`AIProjectClient.agents.create_version`) and FunctionTool definitions.
+- **`azure_services/langgraph_manager.py`**: `LangGraphManager` class managing `StateGraph`, node execution, conditional edge routing, state schema, and agent reasoning.
+- **`azure_services/foundry.py`**: OpenAI client initializer connected to project endpoints.
+- **`azure_services/foundry_agent_manager.py`**: Legacy agent manager delegating reasoning turns to `LangGraphManager`.
 - **`azure_services/event_hubs.py`**: `EventHubTelemetryClient` using `EventHubProducerClient` and `EventHubConsumerClient` with `BlobCheckpointStore`.
 - **`azure_services/service_bus.py`**: `ServiceBusClient` managing async message transport over Service Bus queues (`incidents`, `approvals`).
 - **`azure_services/log_analytics.py`**: `LogAnalyticsClient` running KQL queries via `azure.monitor.query.aio.LogsQueryClient`.
@@ -104,11 +105,13 @@ ai-sre-agentic-platform/
 
 ### 8. `telemetry/`, `docs/` & `tests/`
 - **`telemetry/discord_notifier.py`**: Rich embed Discord notification sender.
-- **`docs/A2A_MAGENTIC_ARCHITECTURE.md`**: Architectural specification of Microsoft Magentic-One Lead Orchestrator dual-loop architecture.
+- **`docs/A2A_MAGENTIC_ARCHITECTURE.md`**: Architectural specification of Magentic Lead Orchestrator dual-loop architecture.
+- **`docs/LANGGRAPH_ARCHITECTURE.md`**: Detailed specification of LangGraph StateGraph engine, node execution, state schema, and conditional edge routing.
 - **`tests/chaos/test_failure_scenarios.py`**: End-to-end chaos acceptance tests.
 - **`tests/integration/test_telemetry_flow.py`**: Integration tests for stream processing.
 - **`tests/unit/test_agents.py`**: Unit tests for subordinate agent reasoning.
-- **`tests/unit/test_magentic_a2a.py`**: Unit tests for Magentic Lead Orchestrator dual-loop task/progress ledgers and stall detection.
+- **`tests/unit/test_langgraph_workflow.py`**: Unit tests for LangGraph StateGraph workflow execution and state transitions.
+- **`tests/unit/test_magentic_a2a.py`**: Unit tests for Lead Orchestrator dual-loop task/progress ledgers and stall detection.
 - **`tests/unit/test_chaos.py`**: Chaos Engine fault injection tests.
 - **`tests/unit/test_tools.py`**: Security gate and tool execution unit tests.
 - **`tests/evaluation/test_agent_evaluation.py`**: Automated Agent Evaluation benchmark suite measuring MTTR, 0% false positives, and diagnosis precision.

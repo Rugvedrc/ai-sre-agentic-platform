@@ -1,8 +1,8 @@
 # Enterprise Autonomous Azure AI-SRE Platform
 
-An enterprise-grade, event-driven **Autonomous Site Reliability Engineering (AI-SRE) Platform** powered by **Microsoft Azure**, **Microsoft AI Foundry**, **Azure Service Bus**, and **OpenAI Function Calling**.
+An enterprise-grade, event-driven **Autonomous Site Reliability Engineering (AI-SRE) Platform** powered by **LangGraph StateGraph Engine**, **Microsoft Azure**, **Azure Service Bus**, and **OpenAI Function Calling**.
 
-Inspired by Microsoft AutoGen Magentic-One specifications, this system continuously monitors production microservices 24/7, detects anomalous failures, dynamically delegates tasks to specialized AI SRE agents over an **Agent-to-Agent (A2A) Service Bus control plane**, validates candidate fixes in isolated sandbox containers, and enforces strict human-in-the-loop approval gates before production execution.
+Inspired by Microsoft AutoGen Magentic-One specifications and built on **LangGraph**, this system continuously monitors production microservices 24/7, detects anomalous failures, dynamically delegates tasks across a typed `StateGraph` of specialized AI SRE agent nodes (`MonitoringAgent`, `DiagnosisAgent`, `RemediationAgent`, `VerificationAgent`), validates candidate fixes in isolated sandbox containers, and enforces strict human-in-the-loop approval gates before production execution.
 
 ---
 

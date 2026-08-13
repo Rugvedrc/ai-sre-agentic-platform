@@ -98,78 +98,18 @@ class FoundryAgentManager:
         tool_executors: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
-        Executes a reasoning turn for the specified persistent agent using Microsoft Foundry.
-        Supports autonomous multi-turn OpenAI Function Tool Calling.
+        Executes reasoning turn for the specified persistent agent via LangGraphManager.
         """
-        logger.info(f"Executing reasoning turn for Microsoft Foundry Agent '{agent_name}' (correlation_id={correlation_id})...")
-        
-        if not self.mock_mode:
-            try:
-                client = self._get_project_client()
-                openai_client = client.get_openai_client()
-                
-                full_prompt = f"{user_prompt}\nContext Data: {json.dumps(context_data or {})}"
-                json_instruction = f"{system_instruction}\nYou MUST respond with a valid JSON object."
-                
-                messages = [
-                    {"role": "system", "content": json_instruction},
-                    {"role": "user", "content": full_prompt}
-                ]
-
-                # Max 5 multi-turn tool loops
-                for _ in range(5):
-                    kwargs: Dict[str, Any] = {
-                        "model": self.model_deployment,
-                        "messages": messages,
-                        "response_format": {"type": "json_object"}
-                    }
-                    if tools:
-                        formatted_tools = []
-                        for t in tools:
-                            if "type" in t and "function" in t:
-                                formatted_tools.append(t)
-                            else:
-                                formatted_tools.append({
-                                    "type": "function",
-                                    "function": {
-                                        "name": t.get("name"),
-                                        "description": t.get("description", ""),
-                                        "parameters": t.get("parameters", {"type": "object", "properties": {}})
-                                    }
-                                })
-                        kwargs["tools"] = formatted_tools
-
-                    response = openai_client.chat.completions.create(**kwargs)
-                    choice = response.choices[0]
-
-                    if choice.message.tool_calls and tool_executors:
-                        messages.append(choice.message)
-                        for tool_call in choice.message.tool_calls:
-                            func_name = tool_call.function.name
-                            func_args = json.loads(tool_call.function.arguments or "{}")
-                            logger.info(f"LLM Tool Call Execution: Agent '{agent_name}' calling tool '{func_name}' with args {func_args}")
-                            
-                            if func_name in tool_executors:
-                                executor = tool_executors[func_name]
-                                if asyncio.iscoroutinefunction(executor):
-                                    result = await executor(**func_args)
-                                else:
-                                    result = executor(**func_args)
-                            else:
-                                result = {"error": f"Tool '{func_name}' not registered in executor map"}
-                            
-                            messages.append({
-                                "role": "tool",
-                                "tool_call_id": tool_call.id,
-                                "content": json.dumps(result if isinstance(result, (dict, list)) else {"result": str(result)})
-                            })
-                    else:
-                        response_text = choice.message.content
-                        return json.loads(response_text)
-            except Exception as ex:
-                logger.warning(f"Foundry agent '{agent_name}' execution fallback: {ex}")
-
-        return self._fallback_reasoner(agent_name, system_instruction, user_prompt, context_data)
+        from azure_services.langgraph_manager import langgraph_manager
+        return await langgraph_manager.execute_agent_reasoning(
+            agent_name=agent_name,
+            system_instruction=system_instruction,
+            user_prompt=user_prompt,
+            context_data=context_data,
+            correlation_id=correlation_id,
+            tools=tools,
+            tool_executors=tool_executors
+        )
 
     def _fallback_reasoner(
         self,

@@ -1,29 +1,29 @@
 import logging
 import time
 from typing import Dict, Any, List, Optional
-from azure_services.foundry_agent_manager import foundry_agent_manager
+from azure_services.langgraph_manager import langgraph_manager
 from azure_services.app_insights import telemetry_logger
 
 logger = logging.getLogger("ai_sre.agents.base")
 
 class BaseAgent:
     """
-    Base class for all Microsoft Foundry persistent Agents.
-    Handles Foundry agent registration, stateful reasoning, audit logging, and correlation tracking.
+    Base class for all LangGraph SRE Agents.
+    Handles agent registration, stateful graph reasoning, audit logging, and correlation tracking.
     """
     def __init__(self, name: str, system_instructions: str):
         self.name = name
         self.system_instructions = system_instructions
-        self.foundry_manager = foundry_agent_manager
+        self.langgraph_manager = langgraph_manager
 
     async def initialize(self):
         """
-        Registers the persistent agent definition directly inside the Microsoft Foundry project.
+        Registers the agent specification within LangGraph.
         """
-        await self.foundry_manager.register_agent(
+        await self.langgraph_manager.register_agent(
             agent_name=self.name,
             system_instructions=self.system_instructions,
-            description=f"Enterprise Azure AI-SRE {self.name}"
+            description=f"Enterprise Azure AI-SRE LangGraph Agent {self.name}"
         )
 
     async def execute_reasoning(
@@ -37,7 +37,7 @@ class BaseAgent:
         start_time = time.time()
         logger.info(f"Microsoft Foundry Agent [{self.name}] starting execution (correlation_id={correlation_id})")
 
-        response = await self.foundry_manager.execute_agent_reasoning(
+        response = await self.langgraph_manager.execute_agent_reasoning(
             agent_name=self.name,
             system_instruction=self.system_instructions,
             user_prompt=prompt,

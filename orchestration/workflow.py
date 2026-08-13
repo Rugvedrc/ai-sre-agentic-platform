@@ -12,14 +12,14 @@ logger = logging.getLogger("ai_sre.orchestration.workflow")
 
 class WorkflowOrchestrator:
     """
-    Enterprise Workflow Orchestrator driven by Magentic Lead Orchestrator Manager Agent.
+    Enterprise Workflow Orchestrator driven by LangGraph Lead Orchestrator Manager Agent.
     """
     def __init__(self):
         self.monitoring_agent = MonitoringAgent()
         self.manager_agent = MagenticManagerAgent()
 
     async def initialize_agents(self):
-        """Ensures persistent Microsoft Foundry Agents are registered."""
+        """Ensures LangGraph SRE Agent specs and StateGraph workflow are initialized."""
         await self.monitoring_agent.initialize()
         await self.manager_agent.initialize_all_agents()
 

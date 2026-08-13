@@ -39,15 +39,116 @@ class MagenticManagerAgent(BaseAgent):
         self.diagnosis_agent = DiagnosisAgent()
         self.remediation_agent = RemediationAgent()
         self.verification_agent = VerificationAgent()
+        self.graph = None
 
     async def initialize_all_agents(self):
         """
-        Registers all persistent SRE Agents (Manager + Subordinates) in Microsoft Foundry.
+        Registers all persistent SRE Agents (Manager + Subordinates) in LangGraph.
         """
         await self.initialize()
         await self.diagnosis_agent.initialize()
         await self.remediation_agent.initialize()
         await self.verification_agent.initialize()
+        self.compile_langgraph_workflow()
+
+    def compile_langgraph_workflow(self):
+        """
+        Compiles the LangGraph StateGraph for AI-SRE Incident Management.
+        """
+        from azure_services.langgraph_manager import langgraph_manager
+
+        async def _monitoring_node(state):
+            from agents.monitoring import MonitoringAgent
+            mon = MonitoringAgent()
+            candidate = state.get("anomaly_candidate")
+            if candidate:
+                from models.telemetry import AnomalyCandidate
+                cand_obj = AnomalyCandidate(**candidate) if isinstance(candidate, dict) else candidate
+                inc = await mon.evaluate_anomaly(cand_obj)
+                if inc:
+                    state["incident"] = inc.model_dump(mode="json")
+            return state
+
+        async def _manager_node(state):
+            from models.incident import IncidentEvent
+            inc_dict = state.get("incident")
+            if not inc_dict:
+                return state
+            inc = IncidentEvent(**inc_dict) if isinstance(inc_dict, dict) else inc_dict
+
+            t_ledger = state.get("task_ledger")
+            p_ledger = state.get("progress_ledger")
+            if not t_ledger or not p_ledger:
+                tl, pl = self.create_initial_ledgers(inc)
+                t_ledger = tl.model_dump(mode="json")
+                p_ledger = pl.model_dump(mode="json")
+
+            from models.a2a import TaskLedger, ProgressLedger
+            tl_obj = TaskLedger(**t_ledger)
+            pl_obj = ProgressLedger(**p_ledger)
+
+            tl_obj, pl_obj, decision = await self.evaluate_next_step(
+                tl_obj,
+                pl_obj,
+                latest_result=state.get("latest_result")
+            )
+
+            state["task_ledger"] = tl_obj.model_dump(mode="json")
+            state["progress_ledger"] = pl_obj.model_dump(mode="json")
+            state["target_agent"] = decision.get("target_agent", "DiagnosisAgent")
+            return state
+
+        async def _diagnosis_node(state):
+            from models.incident import IncidentEvent
+            inc = IncidentEvent(**state["incident"])
+            diag = await self.diagnosis_agent.diagnose_incident(inc)
+            diag_dict = diag.model_dump(mode="json")
+            state["diagnosis_report"] = diag_dict
+            state["latest_result"] = {
+                "agent_name": "DiagnosisAgent",
+                "step_name": "KQL Exception & Deployment Diagnosis",
+                "status": "SUCCESS",
+                "summary": f"Probable root cause identified: '{diag.probable_root_cause}'",
+                "diagnosis": diag_dict
+            }
+            return state
+
+        async def _remediation_node(state):
+            from models.diagnosis import DiagnosisReport
+            diag = DiagnosisReport(**state["diagnosis_report"])
+            rem_res = await self.remediation_agent.process_remediation_pipeline(diagnosis=diag)
+            state["remediation_result"] = rem_res
+            state["latest_result"] = {
+                "agent_name": "RemediationAgent",
+                "step_name": "Sandbox Patch Execution & Approval Submission",
+                "status": "SUCCESS" if rem_res.get("status") == "approval_submitted" else "FAILED",
+                "summary": f"Sandbox patch applied. Approval Request '{rem_res.get('approval_id')}' submitted.",
+                "remediation_result": rem_res
+            }
+            return state
+
+        async def _verification_node(state):
+            inc_id = state["incident"]["incident_id"]
+            appr_id = state.get("approval_decision", {}).get("approval_id", "corr-appr")
+            rem_type = state.get("remediation_result", {}).get("remediation_type", "restore_known_good_config")
+            root_cause = state.get("diagnosis_report", {}).get("probable_root_cause", "Resolved fault")
+            res_rep = await self.verification_agent.verify_incident_recovery(
+                incident_id=inc_id,
+                correlation_id=appr_id,
+                remediation_type=rem_type,
+                root_cause=root_cause
+            )
+            state["resolution_report"] = res_rep.model_dump(mode="json")
+            return state
+
+        self.graph = langgraph_manager.build_sre_graph(
+            monitoring_fn=_monitoring_node,
+            manager_fn=_manager_node,
+            diagnosis_fn=_diagnosis_node,
+            remediation_fn=_remediation_node,
+            verification_fn=_verification_node
+        )
+        return self.graph
 
     def create_initial_ledgers(self, incident: IncidentEvent) -> Tuple[TaskLedger, ProgressLedger]:
         """
