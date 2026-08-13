@@ -40,10 +40,15 @@ Inter-agent execution is event-driven over Azure Service Bus queues (`incidents`
 - Receiving a `TASK_ASSIGNMENT` A2A message over Service Bus triggers subordinate agent execution asynchronously.
 - Subordinate agents reply with a `TASK_RESULT` A2A message over Service Bus back to `MagenticManagerAgent`.
 
-### 2. LLM-Driven Dynamic Agent Delegation
-The Lead Orchestrator (`MagenticManagerAgent`) queries the LLM on every turn with the current `TaskLedger` and `ProgressLedger` context.
-- The LLM's dynamic selection (`target_agent`) dictates which agent receives the next A2A message over Service Bus.
-- Dynamic decisions enable fallback routing, extra evidence requests, sandbox pre-testing, or proceeding to human approval gates.
+### 2. Autonomous Dynamic LLM Agent Delegation (No Hardcoded Flow)
+The Lead Orchestrator (`MagenticManagerAgent`) does NOT follow any hardcoded execution path. On every turn within the **LangGraph StateGraph**:
+- The Manager queries the LLM with current `TaskLedger` facts, active hypotheses, master plan steps, and `ProgressLedger` entries.
+- The LLM's dynamic output (`target_agent`) dictates which agent node receives the next A2A message over Service Bus and executes next in the `StateGraph`.
+- Dynamic decisions enable fallback routing, extra evidence requests from `MonitoringAgent`, log interrogation by `DiagnosisAgent`, sandbox pre-testing by `RemediationAgent`, or post-remediation SLA audit by `VerificationAgent`.
+
+### 3. LangGraph StateGraph Typed State Orchestration
+- State transitions are managed by `LangGraphManager` using a typed `SREState` dictionary.
+- Node execution is completely decoupled and asynchronous, preserving enterprise scalability and auditability across Service Bus message boundaries.
 
 ### 3. Native OpenAI Function Tool Calling
 Agents do not rely on hardcoded Python calls. Tool function schemas (`query_application_logs`, `query_metrics`, `apply_sandbox_remediation`, `verify_production_health`) are passed to Azure OpenAI `chat.completions.create(tools=...)`.
