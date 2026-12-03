@@ -1,4 +1,9 @@
-# Enterprise Autonomous Azure AI-SRE Platform
+# AI SRE Agentic Platform: Multi-Agent Incident Management with LangGraph and Azure
+
+<!-- overview -->
+**An AI SRE (site reliability engineering) platform in Python** that detects incidents, finds the root cause, tests a fix in a sandbox, and waits for human approval before changing the target service. Built with LangGraph, Azure AI Foundry, Service Bus, Event Hubs and OpenAI function calling. The included demo runs against a synthetic production service.
+
+<!-- /overview -->
 
 An enterprise-grade, event-driven **Autonomous Site Reliability Engineering (AI-SRE) Platform** powered by **LangGraph StateGraph Engine**, **Microsoft Azure**, **Azure Service Bus**, and **OpenAI Function Calling**.
 
@@ -181,3 +186,27 @@ python run_demo.py --interactive --fault latency_degradation
 Distributed under the MIT License. See `LICENSE` for details.
 - **Author**: Rugved (<https://github.com/Rugvedrc>)
 - **Repository**: [Rugvedrc/ai-sre-agentic-platform](https://github.com/Rugvedrc/ai-sre-agentic-platform)
+
+## FAQ
+
+### What is an AI SRE agent?
+
+A software agent that performs incident-response work: checking telemetry, diagnosing root cause, proposing a fix and verifying recovery.
+
+### Does it change production without permission?
+
+No. Remediation requires human approval with a single-use token and is limited to an authorised catalogue of operations.
+
+### Which agents are included?
+
+A Magentic-style manager plus monitoring, diagnosis, remediation and verification agents.
+
+### Is there a mock mode for Azure?
+
+`MOCK_AZURE_SERVICES` is available in the configuration. See [docs/setup.md](docs/setup.md).
+
+## Author
+
+Built by **[Rugved Rajesh Chandekar](https://rugved.me/)** ([@Rugvedrc](https://github.com/Rugvedrc)), AI/ML and backend engineer in Bengaluru, India.
+
+[Website](https://rugved.me/) · [LinkedIn](https://linkedin.com/in/rugvedchandekar) · [Google Scholar](https://scholar.google.co.in/citations?user=ujRXbHoAAAAJ&hl=en) · [ORCID](https://orcid.org/0009-0009-4584-0541)
